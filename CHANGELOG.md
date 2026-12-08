@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.0 (2026-12-09)
+
+- Fully English interface: on-screen text, gallery panel, terminal messages and code comments
+- No bundled fonts: uses clean system fonts (Arial / Segoe UI / DejaVu) with a safe fallback
+- Hand model auto-download on first run from the official Google MediaPipe URL (~8 MB, one time)
+- Missing car photos no longer stop the app: a clean placeholder card is shown instead
+- The repo no longer ships photo/font/model binaries, so it stays small and clone-friendly
+- Removed the Persian README — the whole project is now English-only
+
 ## v1.1.0
 
 - Two-hand support: count up to 10 fingers (10 supercars)

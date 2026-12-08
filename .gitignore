@@ -13,6 +13,9 @@ env/
 # User captures (photos saved with the S key)
 captures/
 
+# Hand model (auto-downloaded on the first run)
+assets/models/
+
 # Editors
 .vscode/
 .idea/

@@ -1,19 +1,14 @@
 # Supercar Hand Counter
 
 <p align="center">
-  <img src="docs/preview.jpg" width="760" alt="Supercar Hand Counter preview">
-</p>
-
-<p align="center">
   <b>Show your hand to the webcam — a real supercar appears for every finger you raise.</b><br>
   Raise both hands and count up to 10. Make a fist... and a secret car shows up.
 </p>
 
 <p align="center">
-  <a href="README.fa.md">نسخه فارسی</a> |
-  <a href="#-features">Features</a> |
-  <a href="#-installation">Installation</a> |
-  <a href="#-how-it-works">How it works</a>
+  <a href="#features">Features</a> |
+  <a href="#installation">Installation</a> |
+  <a href="#how-it-works">How it works</a>
 </p>
 
 <p align="center">
@@ -21,33 +16,33 @@
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/OpenCV-4.x-red" alt="OpenCV">
   <img src="https://img.shields.io/badge/MediaPipe-Hand%20Landmarker-orange" alt="MediaPipe">
-  <img src="https://img.shields.io/badge/works%20offline-yes-success" alt="Offline">
 </p>
 
 <!-- Pro tip: record a short GIF with your webcam (OBS / Win+G), save it as docs/demo.gif
-     and replace the preview image above with:
+     and add this under the title:
      <img src="docs/demo.gif" width="760" alt="demo"> -->
 
 ## Why this repo?
 
 A small, fun computer-vision toy: MediaPipe tracks 21 landmarks on your hand, a
 rotation-invariant joint-angle algorithm counts the raised fingers, and a clean minimal
-gallery swaps in a real supercar photo with a smooth fade — one car per finger count,
+gallery swaps in a supercar photo with a smooth fade — one car per finger count,
 from 1 to 10, plus one hidden easter egg. Great as a weekend CV project, a demo for
 students, or just to show off in front of friends.
 
 ## Features
 
 - Counts 0-10 fingers (both hands at once) with Google's Hand Landmarker
-- 10 real supercar photos + 1 secret easter egg for a fist
+- 10 supercars + 1 secret easter egg for a fist
+- Works out of the box: the hand model is downloaded automatically on the first run,
+  and missing car photos simply show a clean placeholder card
 - Minimal white gallery panel with soft shadows and rounded corners
 - Hand skeleton overlay with orange fingertip markers
 - Live FPS and finger-count chips
 - Count stabilizer (no flickering between cars)
 - Smooth cross-fade when cars change
 - Save the current frame as a photo with one key
-- Fully offline: the hand model ships inside the repo
-- Persian UI (Vazirmatn font) rendered with the Raqm shaping engine
+- Fully English UI with clean system fonts (no extra font packages needed)
 
 ## Car table
 
@@ -91,6 +86,10 @@ pip install -r requirements.txt
 python supercar_counter.py
 ```
 
+On the very first run the app downloads the hand tracking model (~8 MB) from the
+official Google MediaPipe site and saves it to `assets/models/`. This happens once;
+after that everything runs offline.
+
 The window is 1280x720: the mirrored webcam with the hand skeleton on the left,
 the car gallery panel on the right.
 
@@ -106,14 +105,29 @@ python supercar_counter.py --source 1                    # second camera
 python supercar_counter.py --source my_video.mp4         # video file
 ```
 
+## Add your own car photos (optional)
+
+The app runs without any photos: each missing photo shows a clean placeholder card
+with the expected file name. To see real cars, put your own images in `assets/cars/`
+with exactly these names:
+
+```
+car_1.jpg  car_2.jpg  car_3.jpg ... car_10.jpg  secret.jpg
+```
+
+Any size works — the app crops the photo to fit. `secret.jpg` is the surprise shown
+when you make a fist. Please only use photos you have the right to use; this repo
+does not ship any car photos.
+
 ## How it works
 
-The bundled `hand_landmarker.task` model returns 21 landmarks per hand. For the four
-fingers, the angle at the PIP joint (between MCP and TIP) is computed; an angle close
-to 180 degrees means the finger is straight. For the thumb, the distance from the tip
-to the pinky MCP is compared with the distances of the joints behind it. Both checks
-are rotation invariant and work for either hand. A state stabilizer accepts a new
-count only after it repeats for a few frames, so cars never flicker.
+The `hand_landmarker.task` model (downloaded on the first run) returns 21 landmarks
+per hand. For the four fingers, the angle at the PIP joint (between MCP and TIP) is
+computed; an angle close to 180 degrees means the finger is straight. For the thumb,
+the distance from the tip to the pinky base is compared with the distances of the
+joints behind it. Both checks are rotation invariant and work for either hand.
+A state stabilizer accepts a new count only after it repeats for a few frames,
+so cars never flicker.
 
 ## Project structure
 
@@ -122,12 +136,10 @@ supercar-hand-counter/
 ├── supercar_counter.py       main app
 ├── requirements.txt
 ├── LICENSE
-├── docs/
-│   └── preview.jpg           screenshot used in this README
 └── assets/
-    ├── models/hand_landmarker.task   offline hand model (Google MediaPipe)
-    ├── fonts/                        Vazirmatn Regular + Bold
-    └── cars/                         car_1.jpg ... car_10.jpg, secret.jpg
+    ├── models/               hand_landmarker.task lands here (auto-download)
+    └── cars/                 your car photos go here (optional)
+        └── README.txt        naming guide
 ```
 
 ## Troubleshooting
@@ -138,7 +150,8 @@ supercar-hand-counter/
 | Camera does not open | Close other apps using the webcam, or try `--source 1` |
 | Hand not detected | Keep 30-80 cm from the camera with decent lighting; show the full palm |
 | Fingers counted wrongly | Spread your fingers; touching fingers may confuse the joints |
-| Persian text shows as boxes | Keep the `assets/fonts` folder next to the script |
+| Model download failed (no internet) | Download `hand_landmarker.task` yourself (the app prints the link) and save it to `assets/models/` |
+| Placeholder cards instead of cars | That is normal without photos — add `car_1.jpg` ... `secret.jpg` to `assets/cars/` |
 
 ## Making changes from your own computer
 
@@ -158,8 +171,8 @@ Things that help people find and understand the repo (all optional, nothing fake
 
 1. Add topics in the About section: `python` `opencv` `mediapipe` `computer-vision` `hand-tracking` `finger-counter`
 2. Record a 15-30 second GIF of yourself switching cars and put it in `docs/demo.gif`,
-   then swap the preview image at the top of this README (the commented snippet above).
-3. In repo Settings, upload `docs/preview.jpg` as the social preview image.
+   then add it under the title (the commented snippet above).
+3. In repo Settings, upload a screenshot as the social preview image.
 
 ## Roadmap
 
@@ -176,11 +189,9 @@ PRs are welcome! For big changes please open an issue first.
 
 - Code: MIT (see [LICENSE](LICENSE))
 - Hand tracking model `hand_landmarker.task`: Google MediaPipe, Apache License 2.0
-- Vazirmatn font: SIL Open Font License 1.1
-- Car photos: collected from public automotive press sites (MotorTrend, Car and Driver,
-  duPont Registry). All rights belong to their respective owners; they are included for
-  demo and educational purposes only — replace them with your own images before any
-  commercial use.
+  (downloaded at runtime from Google's official model site — nothing is bundled here)
+- Car photos: NOT included in this repo. You add your own images and you are
+  responsible for having the rights to use them.
 
 ## License
 
