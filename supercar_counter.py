@@ -1,24 +1,28 @@
 # -*- coding: utf-8 -*-
 """
-شمارش انگشت با نمایش سوپراسپرت‌ها  |  Supercar Hand Counter  (v1.1.0)
+Supercar Hand Counter  (v1.2.0)
 ----------------------------------------------------------------------
-دستت را جلوی وبکم نشان بده؛ به تعداد انگشت‌های بالا آمده (حتی با دو دست
-تا ۱۰)، یک سوپراسپرت واقعی در پنل کنار تصویر دوربین ظاهر می‌شود.
+Show your hand to the webcam; a real supercar appears for every number
+of raised fingers (even with both hands, up to 10).
 
-امکانات:
-- دو دست همزمان تا ۱۰ انگشت و ۱۰ ماشین
-- ماشین مخفی برای حالت مشت (ایستر اگ)
-- ذخیره عکس لحظه با کلید S
-- افکت محو شدن هنگام تعویض ماشین‌ها
-- اسکلت دست، FPS زنده و رابط فارسی
+Features:
+- Two hands at once, 0-10 fingers, 10 cars
+- Secret car easter egg when you make a fist
+- Save a snapshot with the S key
+- Smooth cross-fade when cars change
+- Hand skeleton, live FPS, clean minimal English UI
 
-اجرا:  python supercar_counter.py
-راهنما: python supercar_counter.py --help
+First run: the hand model is downloaded automatically (~8 MB, one time).
+Missing car photos show a clean placeholder card until you add your own.
+
+Run:    python supercar_counter.py
+Help:   python supercar_counter.py --help
 """
 
 import argparse
 import datetime
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -28,26 +32,29 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 # ------------------------------------------------------------------
-# مسیرها و تنظیمات
+# Paths and settings
 # ------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
 ASSETS = BASE_DIR / "assets"
 MODEL_PATH = ASSETS / "models" / "hand_landmarker.task"
-FONT_DIR = ASSETS / "fonts"
 CARS_DIR = ASSETS / "cars"
 CAPTURES_DIR = BASE_DIR / "captures"
+
+# Official MediaPipe model (downloaded automatically on the first run)
+MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+             "hand_landmarker/float16/1/hand_landmarker.task")
 
 WINDOW_W, WINDOW_H = 1280, 720
 VIDEO_W, VIDEO_H = 960, 720
 PANEL_W = WINDOW_W - VIDEO_W          # 320
 
-PH_W, PH_H = 280, 186                 # اندازه عکس ماشین داخل کارت
-CARD_MARGIN = 10                      # حاشیه سایه دور کارت ماشین
-FADE_SECONDS = 0.22                   # مدت افکت محو شدن تعویض ماشین
-TOAST_SECONDS = 1.5                   # مدت نمایش پیام «ذخیره شد»
-MAX_FINGERS = 10                      # سقف شمارش (دو دست)
+PH_W, PH_H = 280, 186                 # car photo size inside the card
+CARD_MARGIN = 10                      # shadow margin around the car card
+FADE_SECONDS = 0.22                   # cross-fade duration when cars change
+TOAST_SECONDS = 1.5                   # how long the "Saved!" message stays
+MAX_FINGERS = 10                      # counting cap (two hands)
 
-# رنگ‌ها (RGB)
+# Colors (RGB)
 COLOR_TEXT_DARK = (17, 24, 39)        # #111827
 COLOR_TEXT_GRAY = (107, 114, 128)     # #6B7280
 COLOR_TEXT_LIGHT = (156, 163, 175)    # #9CA3AF
@@ -55,83 +62,132 @@ COLOR_BORDER = (229, 231, 235)        # #E5E7EB
 COLOR_PH_BG = (243, 244, 246)         # #F3F4F6
 COLOR_BADGE_BG = (249, 250, 251)      # #F9FAFB
 
-# نوک انگشت‌ها روی تصویر (BGR: نارنجی)
+# Fingertip markers on the video image (BGR: orange)
 COLOR_ACCENT_BGR = (11, 158, 245)
 
-# اتصالات استاندارد اسکلت دست (۲۱ نقطه)
+# Standard hand-skeleton connections (21 landmarks)
 HAND_CONNECTIONS = [
-    (0, 1), (1, 2), (2, 3), (3, 4),           # شست
-    (0, 5), (5, 6), (6, 7), (7, 8),           # اشاره
-    (5, 9), (9, 10), (10, 11), (11, 12),      # میانی
-    (9, 13), (13, 14), (14, 15), (15, 16),    # حلقه
-    (13, 17), (17, 18), (18, 19), (19, 20),   # کوچک
-    (0, 17),                                   # مچ تا پایه انگشت کوچک
+    (0, 1), (1, 2), (2, 3), (3, 4),           # thumb
+    (0, 5), (5, 6), (6, 7), (7, 8),           # index
+    (5, 9), (9, 10), (10, 11), (11, 12),      # middle
+    (9, 13), (13, 14), (14, 15), (15, 16),    # ring
+    (13, 17), (17, 18), (18, 19), (19, 20),   # pinky
+    (0, 17),                                   # wrist to pinky base
 ]
 
-# ماشین هر تعداد انگشت (۱ تا ۱۰)
+# One car per finger count (1 to 10)
 CARS = {
-    1: dict(file="car_1.jpg", name="لامبورگینی آونتادور", sub="رنگ: زرد"),
-    2: dict(file="car_2.jpg", name="فراری", sub="رنگ: قرمز"),
-    3: dict(file="car_3.jpg", name="بوگاتی شیرون", sub="رنگ: آبی"),
-    4: dict(file="car_4.jpg", name="مک‌لارن 720S", sub="رنگ: نارنجی"),
-    5: dict(file="car_5.jpg", name="پورشه 911 کررا", sub="رنگ: سفید"),
-    6: dict(file="car_6.jpg", name="آستون مارتین", sub="رنگ: سبز"),
-    7: dict(file="car_7.jpg", name="آئودی R8", sub="رنگ: خاکستری"),
-    8: dict(file="car_8.jpg", name="مرسدس AMG GT", sub="رنگ: نقره‌ای"),
-    9: dict(file="car_9.jpg", name="نیسان GT-R", sub="رنگ: آبی"),
-    10: dict(file="car_10.jpg", name="کونینگ‌سیگ", sub="رنگ: مشکی"),
+    1: dict(file="car_1.jpg", name="Lamborghini Aventador", sub="Yellow"),
+    2: dict(file="car_2.jpg", name="Ferrari", sub="Red"),
+    3: dict(file="car_3.jpg", name="Bugatti Chiron", sub="Blue"),
+    4: dict(file="car_4.jpg", name="McLaren 720S", sub="Orange"),
+    5: dict(file="car_5.jpg", name="Porsche 911 Carrera", sub="White"),
+    6: dict(file="car_6.jpg", name="Aston Martin", sub="Green"),
+    7: dict(file="car_7.jpg", name="Audi R8", sub="Grey"),
+    8: dict(file="car_8.jpg", name="Mercedes-AMG GT", sub="Silver"),
+    9: dict(file="car_9.jpg", name="Nissan GT-R", sub="Blue"),
+    10: dict(file="car_10.jpg", name="Koenigsegg", sub="Black"),
 }
 
-# ماشین مخفی حالت مشت (ایستر اگ)
-SECRET_CAR = dict(file="secret.jpg", name="لامبورگینی وننو", sub="ایستر اگ مخفی")
-
-FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
-
-try:
-    import arabic_reshaper
-    from bidi.algorithm import get_display
-    HAS_RTL = True
-except ImportError:
-    HAS_RTL = False
+# Secret car for the fist pose (easter egg)
+SECRET_CAR = dict(file="secret.jpg", name="Lamborghini Veneno", sub="Secret easter egg")
 
 try:
     import mediapipe as mp
 except ImportError:
     mp = None
 
-# اگر موتور raqm موجود باشد، شکل‌دهی و راست‌به‌چپ خودِ Pillow آن را انجام میدهد
-try:
-    from PIL import features
-    USE_RAQM = features.check("raqm")
-except Exception:
-    USE_RAQM = False
 
-FONT_LAYOUT = (ImageFont.Layout.RAQM if USE_RAQM else ImageFont.Layout.BASIC)
+# ------------------------------------------------------------------
+# Fonts: clean system fonts with a safe fallback (Windows / macOS / Linux)
+# ------------------------------------------------------------------
+_FONT_CANDIDATES = {
+    True: [   # bold
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/calibrib.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ],
+    False: [  # regular
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/calibri.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ],
+}
 
 
-def shape_text(text):
-    """آماده‌سازی متن فارسی برای نمایش درست (حروف چسبیده و راست‌به‌چپ).
+class Fonts:
+    """Loads the first available system font and caches every size."""
 
-    با raqm متن خام داده می‌شود (شکل‌دهی داخلی)؛ در غیر این صورت از
-    arabic-reshaper + python-bidi استفاده می‌شود.
-    """
-    if USE_RAQM:
-        return text
-    if HAS_RTL:
-        return get_display(arabic_reshaper.reshape(text))
-    return text
+    def __init__(self):
+        self._cache = {}
 
-
-def fa_digits(value):
-    """تبدیل ارقام لاتین به ارقام فارسی."""
-    return str(value).translate(FA_DIGITS)
+    def get(self, size, bold=False):
+        key = (size, bold)
+        if key not in self._cache:
+            font = None
+            for path in _FONT_CANDIDATES[bool(bold)]:
+                try:
+                    font = ImageFont.truetype(path, size)
+                    break
+                except Exception:
+                    continue
+            if font is None:
+                font = ImageFont.load_default()
+            self._cache[key] = font
+        return self._cache[key]
 
 
 # ------------------------------------------------------------------
-# الگوریتم شمارش انگشت
+# Hand model: downloaded automatically on the very first run
+# ------------------------------------------------------------------
+def _download_progress(count, block_size, total_size):
+    if total_size > 0:
+        percent = min(100, int(count * block_size * 100 / total_size))
+        if percent >= _download_progress.last_reported + 10:
+            _download_progress.last_reported = percent
+            print(f"  {percent}%")
+            sys.stdout.flush()
+
+
+_download_progress.last_reported = 0
+
+
+def ensure_model():
+    """Returns True when the hand model file exists (downloads it if needed)."""
+    if MODEL_PATH.exists():
+        return True
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    print("First run: downloading the hand tracking model (~8 MB, one time only)...")
+    _download_progress.last_reported = 0
+    tmp_path = str(MODEL_PATH) + ".part"
+    try:
+        import urllib.request
+        urllib.request.urlretrieve(MODEL_URL, tmp_path, _download_progress)
+        os.replace(tmp_path, str(MODEL_PATH))
+        print("Model downloaded OK -> " + str(MODEL_PATH))
+        return True
+    except Exception as exc:
+        print("Download failed:", exc)
+        print("You can do it manually: open this address in a browser,")
+        print("  " + MODEL_URL)
+        print("and save the file as:")
+        print("  " + str(MODEL_PATH))
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        return False
+
+
+# ------------------------------------------------------------------
+# Finger counting algorithm
 # ------------------------------------------------------------------
 def _angle(a, b, c):
-    """زاویه بین بردارهای b->a و b->c بر حسب درجه."""
+    """Angle between vectors b->a and b->c, in degrees."""
     v1x, v1y = a[0] - b[0], a[1] - b[1]
     v2x, v2y = c[0] - b[0], c[1] - b[1]
     dot = v1x * v2x + v1y * v2y
@@ -147,12 +203,12 @@ def _dist(a, b):
 
 
 def count_fingers(lm):
-    """تعداد انگشت‌های بالا آمده را از ۲۱ نقطه دست حساب می‌کند (۰ تا ۵).
+    """Counts raised fingers (0-5) from the 21 hand landmarks.
 
-    چهار انگشت اشاره تا کوچک: اگر زاویه مفصل میانی نزدیک ۱۸۰ درجه باشد
-    یعنی انگشت صاف و بالا است.
-    شست: اگر نوک شست از مفصل‌های پشت آن دورتر باشد، یعنی باز شده است.
-    هر دو روش نسبت به چرخش دست مقاوم هستند.
+    Four fingers (index to pinky): if the PIP joint angle is close to
+    180 degrees, the finger is straight and counted as raised.
+    Thumb: raised when its tip is farther from the pinky base than the
+    joints behind it. Both checks are rotation invariant.
     """
     count = 0
     for mcp, pip, tip in [(5, 6, 8), (9, 10, 12), (13, 14, 16), (17, 18, 20)]:
@@ -164,10 +220,10 @@ def count_fingers(lm):
 
 
 class StableState:
-    """پایدارساز وضعیت (وجود دست، تعداد انگشت).
+    """State stabilizer (hand presence + finger count).
 
-    فقط حالتی که چند فریم پشت سر هم تکرار شود پذیرفته می‌شود تا
-    ماشین‌ها و عدد بدون لرزش تغییر کنند.
+    A new state is accepted only after it repeats for a few frames in
+    a row, so cars and the number never flicker.
     """
 
     def __init__(self, need=3):
@@ -188,12 +244,12 @@ class StableState:
 
 
 # ------------------------------------------------------------------
-# تشخیص دست با MediaPipe Tasks API
+# Hand detection with the MediaPipe Tasks API
 # ------------------------------------------------------------------
 class HandDetector:
     def __init__(self, model_path, running_mode="VIDEO", num_hands=2):
         if mp is None:
-            raise ImportError("mediapipe نصب نیست؛ دستور «pip install -r requirements.txt» را اجرا کنید.")
+            raise ImportError("mediapipe is not installed. Run: pip install -r requirements.txt")
         from mediapipe.tasks import python as mp_tasks
         from mediapipe.tasks.python import vision
 
@@ -210,8 +266,8 @@ class HandDetector:
         self._mode = running_mode
 
     def detect(self, frame_bgr, ts_ms=0):
-        """فریم BGR را می‌گیرد و فهرست دست‌ها را برمی‌گرداند.
-        هر دست: فهرست ۲۱ نقطه با مختصات پیکسلی."""
+        """Takes a BGR frame and returns a list of hands.
+        Each hand is a list of 21 landmarks with pixel coordinates."""
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         image = mp.Image(
             image_format=mp.ImageFormat.SRGB,
@@ -231,10 +287,10 @@ class HandDetector:
 
 
 # ------------------------------------------------------------------
-# ابزارهای تصویری
+# Image helpers
 # ------------------------------------------------------------------
 def cover_crop_bgr(img, tw, th):
-    """تغییر اندازه با حفظ نسبت و برش از مرکز تا دقیقا tw در th شود."""
+    """Resize keeping the aspect ratio, then center-crop to exactly tw x th."""
     h, w = img.shape[:2]
     scale = max(tw / w, th / h)
     nw, nh = max(tw, int(round(w * scale))), max(th, int(round(h * scale)))
@@ -245,18 +301,19 @@ def cover_crop_bgr(img, tw, th):
     return img[y:y + th, x:x + tw].copy()
 
 
-class Fonts:
-    def __init__(self):
-        self._cache = {}
-        self.regular = FONT_DIR / "Vazirmatn-Regular.ttf"
-        self.bold = FONT_DIR / "Vazirmatn-Bold.ttf"
-
-    def get(self, size, bold=False):
-        key = (size, bold)
-        if key not in self._cache:
-            path = self.bold if bold else self.regular
-            self._cache[key] = ImageFont.truetype(str(path), size, layout_engine=FONT_LAYOUT)
-        return self._cache[key]
+def make_missing_photo(car, w, h, fonts):
+    """Placeholder image shown while the real car photo file is missing."""
+    img = Image.new("RGB", (w, h), COLOR_PH_BG)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([1, 1, w - 2, h - 2], radius=12,
+                        outline=COLOR_BORDER, width=2)
+    d.text((w // 2, h // 2 - 16), car["name"], font=fonts.get(15, bold=True),
+           fill=COLOR_TEXT_GRAY, anchor="mm")
+    d.text((w // 2, h // 2 + 10), "Add this file to", font=fonts.get(11),
+           fill=COLOR_TEXT_LIGHT, anchor="mm")
+    d.text((w // 2, h // 2 + 27), "assets/cars/" + car["file"], font=fonts.get(11),
+           fill=COLOR_TEXT_LIGHT, anchor="mm")
+    return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
 
 
 def rounded_mask(size, radius):
@@ -268,11 +325,11 @@ def rounded_mask(size, radius):
 
 
 def make_car_card(photo_bgr, w, h, margin):
-    """کارت ماشین با گوشه گرد، حاشیه روشن و سایه ملایم (سبک مینیمال)."""
+    """Car card with rounded corners, light border and a soft shadow."""
     tw, th = w + 2 * margin, h + 2 * margin
     canvas = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
 
-    # سایه ملایم
+    # Soft shadow
     shadow = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
     ImageDraw.Draw(shadow).rounded_rectangle(
         [margin - 2, margin + 3, margin + w + 2, margin + h + 5],
@@ -281,11 +338,11 @@ def make_car_card(photo_bgr, w, h, margin):
     shadow = shadow.filter(ImageFilter.GaussianBlur(7))
     canvas.alpha_composite(shadow)
 
-    # عکس با گوشه گرد
+    # Photo with rounded corners
     photo = Image.fromarray(cv2.cvtColor(photo_bgr, cv2.COLOR_BGR2RGB))
     canvas.paste(photo, (margin, margin), rounded_mask((w, h), 12))
 
-    # حاشیه ظریف
+    # Thin border
     ImageDraw.Draw(canvas).rounded_rectangle(
         [margin, margin, margin + w - 1, margin + h - 1],
         radius=12, outline=COLOR_BORDER + (255,), width=1,
@@ -294,7 +351,7 @@ def make_car_card(photo_bgr, w, h, margin):
 
 
 def make_placeholder_card(w, h, margin, fonts):
-    """کارت خالی وقتی دستی جلوی دوربین نیست."""
+    """Empty card shown when no hand is in front of the camera."""
     tw, th = w + 2 * margin, h + 2 * margin
     canvas = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
     d = ImageDraw.Draw(canvas)
@@ -302,15 +359,15 @@ def make_placeholder_card(w, h, margin, fonts):
         [margin, margin, margin + w - 1, margin + h - 1],
         radius=12, fill=COLOR_PH_BG + (255,), outline=COLOR_BORDER + (255,), width=1,
     )
-    t1 = shape_text("دستت را نشان بده")
-    t2 = shape_text("تا ماشین‌ها ظاهر شوند")
-    d.text((tw // 2, th // 2 - 12), t1, font=fonts.get(17), fill=COLOR_TEXT_LIGHT + (255,), anchor="mm")
-    d.text((tw // 2, th // 2 + 16), t2, font=fonts.get(13), fill=COLOR_TEXT_LIGHT + (255,), anchor="mm")
+    d.text((tw // 2, th // 2 - 12), "Show your hand", font=fonts.get(17),
+           fill=COLOR_TEXT_LIGHT + (255,), anchor="mm")
+    d.text((tw // 2, th // 2 + 16), "and the cars appear", font=fonts.get(13),
+           fill=COLOR_TEXT_LIGHT + (255,), anchor="mm")
     return canvas
 
 
 # ------------------------------------------------------------------
-# پنل گالری (سمت چپ تصویر دوربین) با افکت محو شدن
+# Gallery panel (left of the camera image) with the cross-fade effect
 # ------------------------------------------------------------------
 class GalleryPanel:
     def __init__(self, fonts, width, height):
@@ -324,35 +381,35 @@ class GalleryPanel:
         self.cards[(True, 0)] = (make_car_card(SECRET_CAR["photo"], PH_W, PH_H, CARD_MARGIN),
                                  SECRET_CAR["name"], SECRET_CAR["sub"], COLOR_TEXT_DARK)
         self.cards[(False, 0)] = (make_placeholder_card(PH_W, PH_H, CARD_MARGIN, fonts),
-                                  "منتظر دست شما", "", COLOR_TEXT_LIGHT)
+                                  "Waiting for your hand", "", COLOR_TEXT_LIGHT)
 
         self._bg = self._build_static_bg()
         self._last_key = (False, 0)
-        self._fade = None   # (کلید قبلی، کلید جدید، زمان شروع)
+        self._fade = None   # (previous key, new key, start time)
 
     def _build_static_bg(self):
         img = Image.new("RGB", (self.w, self.h), (255, 255, 255))
         d = ImageDraw.Draw(img)
 
-        # سربرگ پنل
-        d.text((self.w // 2, 36), shape_text("گالری سوپراسپرت"),
+        # Panel header
+        d.text((self.w // 2, 36), "SUPERCAR GALLERY",
                font=self.fonts.get(20, bold=True), fill=COLOR_TEXT_DARK, anchor="mm")
 
-        # خط جداکننده زیر سربرگ و بالای نوار پایین
+        # Divider lines below the header and above the bottom bar
         d.line([(20, 64), (self.w - 20, 64)], fill=COLOR_BORDER, width=1)
         d.line([(20, 668), (self.w - 20, 668)], fill=COLOR_BORDER, width=1)
 
-        # دایره شمارنده انگشت
+        # Finger-count circle
         cx, cy, r = self.w // 2, 470, 46
         d.ellipse([cx - r, cy - r, cx + r, cy + r],
                   fill=COLOR_BADGE_BG, outline=COLOR_BORDER, width=2)
 
-        # برچسب زیر دایره
-        d.text((cx, 544), shape_text("انگشت"), font=self.fonts.get(14),
+        # Label under the circle
+        d.text((cx, 544), "FINGERS", font=self.fonts.get(13),
                fill=COLOR_TEXT_GRAY, anchor="mm")
 
-        # راهنمای کلیدها (نوار پایین)
-        d.text((self.w - 24, 700), shape_text("خروج: Q | عکس: S"),
+        # Key hints (bottom bar)
+        d.text((self.w - 24, 700), "Quit: Q | Photo: S",
                font=self.fonts.get(13), fill=COLOR_TEXT_GRAY, anchor="rm")
         return img
 
@@ -368,7 +425,7 @@ class GalleryPanel:
         card = card_new
         name, sub, color = name_new, sub_new, color_new
 
-        # افکت محو شدن بین وضعیت قبلی و جدید
+        # Cross-fade between the previous state and the new one
         if self._fade is not None:
             from_key, to_key, t0 = self._fade
             p = (now - t0) / FADE_SECONDS
@@ -387,25 +444,25 @@ class GalleryPanel:
         img.paste(card, (CARD_MARGIN, 74), card)
 
         if name:
-            d.text((self.w // 2, 316), shape_text(name),
+            d.text((self.w // 2, 316), name,
                    font=self.fonts.get(19, bold=True), fill=color, anchor="mm")
         if sub:
-            d.text((self.w // 2, 346), shape_text(sub),
+            d.text((self.w // 2, 346), sub,
                    font=self.fonts.get(14), fill=COLOR_TEXT_GRAY, anchor="mm")
 
-        # عدد داخل دایره
-        d.text((self.w // 2, 470), fa_digits(key[1]), font=self.fonts.get(40, bold=True),
+        # Number inside the circle
+        d.text((self.w // 2, 470), str(key[1]), font=self.fonts.get(40, bold=True),
                fill=COLOR_TEXT_DARK, anchor="mm")
 
-        # FPS زنده (سمت چپ نوار پایین)
-        d.text((24, 700), f"FPS: {fa_digits(int(round(fps)))}", font=self.fonts.get(13),
+        # Live FPS (left side of the bottom bar)
+        d.text((24, 700), f"FPS: {int(round(fps))}", font=self.fonts.get(13),
                fill=COLOR_TEXT_GRAY, anchor="lm")
 
         return np.asarray(img)[:, :, ::-1].copy()  # RGB -> BGR
 
 
 # ------------------------------------------------------------------
-# پوشش‌های روی تصویر دوربین (شمارنده، FPS و پیام ذخیره)
+# Overlays on the camera image (count chip, FPS, saved message)
 # ------------------------------------------------------------------
 def _chip(pil, d, text, font, x, y, fill, text_fill):
     bb = d.textbbox((0, 0), text, font=font)
@@ -420,19 +477,19 @@ def draw_video_chips(frame_bgr, count, fps, fonts, toast=None):
     pil = Image.fromarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)).convert("RGBA")
     d = ImageDraw.Draw(pil)
 
-    y = _chip(pil, d, shape_text(fa_digits(count) + " انگشت"),
+    y = _chip(pil, d, f"{count} fingers",
               fonts.get(18, bold=True), 14, 14, (17, 24, 39, 215), (255, 255, 255, 255))
-    y = _chip(pil, d, f"FPS: {fa_digits(int(round(fps)))}",
+    y = _chip(pil, d, f"FPS: {int(round(fps))}",
               fonts.get(13), 14, y, (17, 24, 39, 170), (229, 231, 235, 255))
     if toast:
-        _chip(pil, d, shape_text(toast), fonts.get(14, bold=True), 14, y,
-              (5, 122, 85, 215), (255, 255, 255, 255))   # BGR->RGB سبز تیره
+        _chip(pil, d, toast, fonts.get(14, bold=True), 14, y,
+              (5, 122, 85, 215), (255, 255, 255, 255))   # dark green
 
     return cv2.cvtColor(np.asarray(pil.convert("RGB")), cv2.COLOR_RGB2BGR)
 
 
 def draw_skeleton(frame_bgr, hands):
-    """اسکلت دست‌ها: خطوط سفید + نوک انگشت‌های نارنجی."""
+    """Hand skeletons: white lines + orange fingertips."""
     for pts in hands:
         p = [(int(round(x)), int(round(y))) for x, y in pts]
         for a, b in HAND_CONNECTIONS:
@@ -445,14 +502,14 @@ def draw_skeleton(frame_bgr, hands):
 
 
 # ------------------------------------------------------------------
-# برنامه اصلی
+# Main app
 # ------------------------------------------------------------------
 class SupercarApp:
     def __init__(self, running_mode="VIDEO"):
-        if not MODEL_PATH.exists():
-            sys.exit("خطا: فایل مدل یافت نشد: " + str(MODEL_PATH))
-        if not FONT_DIR.exists() or not CARS_DIR.exists():
-            sys.exit("خطا: پوشه assets کنار برنامه کامل نیست.")
+        if not ensure_model():
+            sys.exit("ERROR: the hand model is missing, so the app cannot start.")
+        if not CARS_DIR.exists():
+            CARS_DIR.mkdir(parents=True, exist_ok=True)
 
         self.fonts = Fonts()
         self._load_photos()
@@ -462,17 +519,19 @@ class SupercarApp:
         self.stab = StableState(need=1 if running_mode == "IMAGE" else 3)
         self.fps = 30.0
         self._t_prev = None
-        self._toast = None          # (متن پیام، زمان پایان نمایش)
+        self._toast = None          # (message text, end time)
         CAPTURES_DIR.mkdir(exist_ok=True)
 
     def _load_photos(self):
-        entries = list(CARS.values()) + [SECRET_CAR]
-        for v in entries:
+        entries = [(k, CARS[k]) for k in sorted(CARS)] + [(0, SECRET_CAR)]
+        for _, v in entries:
             path = CARS_DIR / v["file"]
-            img = cv2.imread(str(path))
+            img = cv2.imread(str(path)) if path.exists() else None
             if img is None:
-                sys.exit("خطا: عکس ماشین بارگذاری نشد: " + str(path))
-            v["photo"] = cover_crop_bgr(img, PH_W, PH_H)
+                print("Car photo not found (placeholder shown): " + str(path))
+                v["photo"] = make_missing_photo(v, PH_W, PH_H, self.fonts)
+            else:
+                v["photo"] = cover_crop_bgr(img, PH_W, PH_H)
 
     def _update_fps(self):
         now = time.time()
@@ -489,15 +548,15 @@ class SupercarApp:
         return None
 
     def save_snapshot(self, out_frame):
-        """ذخیره عکس لحظه در پوشه captures و نمایش پیام."""
+        """Saves the current frame into captures/ and shows a message."""
         name = "snapshot_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ".jpg"
         path = CAPTURES_DIR / name
         cv2.imwrite(str(path), out_frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
-        self._toast = ("ذخیره شد!", time.time() + TOAST_SECONDS)
+        self._toast = ("Saved!", time.time() + TOAST_SECONDS)
         return path
 
     def process_frame(self, frame_bgr, mirror=True):
-        """یک فریم وبکم را پردازش و خروجی نهایی 1280x720 را برمی‌گرداند."""
+        """Processes one webcam frame and returns the final 1280x720 output."""
         self._update_fps()
         frame = cover_crop_bgr(frame_bgr, VIDEO_W, VIDEO_H)
         if mirror:
@@ -520,14 +579,15 @@ class SupercarApp:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
         if not cap.isOpened():
-            sys.exit("خطا: دوربین باز نشد. مطمئن شوید وبکم به سیستم وصل است و برنامه دیگری آن را اشغال نکرده.")
+            sys.exit("ERROR: could not open the camera. Make sure the webcam is "
+                     "connected and not used by another app.")
 
-        print("دستت را جلوی دوربین نشان بده؛ ۱ تا ۱۰ انگشت = ۱۰ سوپراسپرت!")
-        print("مشت که بزنی، ماشین مخفی ظاهر می‌شود. عکس: کلید S | خروج: Q یا ESC")
+        print("Show your hand to the camera: 1-10 fingers = 10 supercars!")
+        print("Make a fist to see the secret car. Photo: S | Quit: Q or ESC")
         while True:
             ok, frame = cap.read()
             if not ok:
-                print("خطا: دریافت فریم از دوربین قطع شد.")
+                print("ERROR: the camera frame stream stopped.")
                 break
             out, count = self.process_frame(frame, mirror=True)
             cv2.imshow("Supercar Hand Counter", out)
@@ -536,16 +596,16 @@ class SupercarApp:
                 break
             if key == ord("s"):
                 path = self.save_snapshot(out)
-                print("عکس ذخیره شد:", path)
+                print("Saved:", path)
         cap.release()
         cv2.destroyAllWindows()
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="شمارش انگشت با نمایش سوپراسپرت‌ها (Supercar Hand Counter)")
+        description="Supercar Hand Counter - show fingers to the webcam, see supercars")
     parser.add_argument("--source", default="0",
-                        help="شماره وبکم (پیش‌فرض 0) یا مسیر یک فایل ویدیو")
+                        help="webcam number (default 0) or path to a video file")
     args = parser.parse_args()
 
     source = int(args.source) if str(args.source).isdigit() else args.source
